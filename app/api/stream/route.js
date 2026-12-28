@@ -2,24 +2,15 @@ import { NextResponse } from 'next/server';
 import ytdl from '@distube/ytdl-core';
 import YTMusic from 'ytmusic-api';
 
-const ytmusic = new YTMusic();
-let isInitialized = false;
+import { makeSearch, parseRequest, searchResponse } from './search.mjs';
+
+const search = makeSearch(new YTMusic());
 
 export async function GET(request) {
-  const { searchParams } = new URL(request.url);
-  const videoId = searchParams.get('videoId');
-  const query = searchParams.get('query');
+  const { videoId, query, error } = parseRequest(new URL(request.url).searchParams);
+  if (error) return NextResponse.json({ error }, { status: 400 });
 
-  if (!isInitialized) {
-    await ytmusic.initialize();
-    isInitialized = true;
-  }
-
-  // Handle Search
-  if (query) {
-    const results = await ytmusic.searchSongs(query);
-    return NextResponse.json(results);
-  }
+  if (query) return searchResponse(search, query);
 
   // Handle Streaming Proxy
   if (videoId) {

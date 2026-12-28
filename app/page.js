@@ -1,347 +1,177 @@
 "use client";
-import { useState, useEffect, useRef } from 'react';
+
+import { useEffect, useRef, useState } from "react";
+import styles from "./page.module.css";
+
+const artist = song => song?.artist?.name || song?.artists?.[0]?.name || "Artist unavailable";
+const time = value => value > 0 ? Math.floor(value / 60) + ":" + String(Math.floor(value % 60)).padStart(2, "0") : "";
 
 export default function MusicPlayer() {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState([]);
+  const [term, setTerm] = useState("");
+  const [status, setStatus] = useState("idle");
   const [queue, setQueue] = useState([]);
-  const [currentIndex, setCurrentIndex] = useState(-1);
-  const [loading, setLoading] = useState(false);
-  const playerRef = useRef(null);
-  const watchdogRef = useRef(null);
+  const [index, setIndex] = useState(-1);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const pending = useRef(null);
+  const host = useRef(null);
+  const current = queue[index];
+  const video = current?.videoId;
+  const latestQueue = useRef(queue);
+  useEffect(() => { latestQueue.current = queue; }, [queue]);
 
-  // 1. Function to (Re)Initialize the Player
-  const initPlayer = (videoId = '') => {
-    // If player exists, destroy it to clear memory leaks
-    if (playerRef.current && typeof playerRef.current.destroy === 'function') {
-      try { playerRef.current.destroy(); } catch (e) {}
-    }
-
-    playerRef.current = new window.YT.Player('hidden-player', {
-      height: '0',
-      width: '0',
-      videoId: videoId,
-      playerVars: { 'autoplay': 1, 'controls': 0, 'origin': window.location.origin },
-      events: {
-        'onReady': (event) => {
-          if (videoId) event.target.playVideo();
-        },
-        'onStateChange': (event) => {
-          // Clear watchdog if song actually starts playing
-          if (event.data === window.YT.PlayerState.PLAYING) {
-            clearTimeout(watchdogRef.current);
-          }
-          // Handle Auto-Next
-          if (event.data === window.YT.PlayerState.ENDED) {
-            handleAutoNext();
-          }
-        },
-        'onError': () => {
-          console.log("Player Error - Attempting Reset...");
-          handleFreezeReset();
-        }
-      }
-    });
-  };
-
-  useEffect(() => {
-    if (!window.YT) {
-      const tag = document.createElement('script');
-      tag.src = "https://www.youtube.com/iframe_api";
-      const firstScriptTag = document.getElementsByTagName('script')[0];
-      firstScriptTag.parentNode.insertBefore(tag, firstScriptTag);
-    }
-    window.onYouTubeIframeAPIReady = () => initPlayer();
+  useEffect(() => () => {
+    pending.current?.abort();
+    pending.current = null;
   }, []);
 
-  // 2. The "Freeze Reset" Logic
-  const handleFreezeReset = (targetIndex, currentQueue) => {
-    console.warn("Freeze detected. Re-initializing player...");
-    const song = currentQueue[targetIndex];
-    initPlayer(song.videoId);
-  };
-
-  const search = async () => {
-    if (!query) return;
-    setLoading(true);
-    try {
-      const res = await fetch(`/api/stream?query=${encodeURIComponent(query)}`);
-      const data = await res.json();
-      setResults(Array.isArray(data) ? data : []);
-    } catch (err) {
-      console.error("Search failed", err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const playFromQueue = (index, currentQueue) => {
-    if (index >= 0 && index < currentQueue.length) {
-      const song = currentQueue[index];
-      setCurrentIndex(index);
-
-      // Start Watchdog: If song doesn't play in 3s, reset the player
-      clearTimeout(watchdogRef.current);
-      watchdogRef.current = setTimeout(() => {
-        handleFreezeReset(index, currentQueue);
-      }, 3000);
-
-      if (playerRef.current && playerRef.current.loadVideoById) {
-        playerRef.current.loadVideoById(song.videoId);
-        playerRef.current.playVideo();
-      } else {
-        initPlayer(song.videoId);
-      }
-    }
-  };
-
-  const handleAutoNext = () => {
-    setQueue((prevQueue) => {
-      setCurrentIndex((prevIndex) => {
-        const nextIndex = prevIndex + 1;
-        if (nextIndex < prevQueue.length) {
-          playFromQueue(nextIndex, prevQueue);
-          return nextIndex;
-        }
-        return prevIndex;
-      });
-      return prevQueue;
-    });
-  };
-
-  const instantPlay = (song) => {
-    const newQueue = [song];
-    setQueue(newQueue);
-    playFromQueue(0, newQueue);
-  };
-
-  const addToQueue = (song) => {
-    setQueue((prev) => {
-      const newQueue = [...prev, song];
-      if (currentIndex === -1) {
-        playFromQueue(0, newQueue);
-      }
-      return newQueue;
-    });
-  };
-
-  return (
-    <div style={{ padding: '2rem', maxWidth: '600px', margin: 'auto', background: '#111', color: '#fff', minHeight: '100vh' }}>
-      <h1>🎵 Stable Stream</h1>
-      {/* Container must stay visible for initPlayer to find it, but 0px size */}
-      <div id="hidden-player" style={{ position: 'absolute', top: '-1000px' }}></div>
-
-      <div style={{ display: 'flex', gap: '10px', marginBottom: '20px' }}>
-        <input 
-          value={query} 
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && search()}
-          placeholder="Search..."
-          style={{ flex: 1, padding: '10px', borderRadius: '8px', color: '#000' }}
-        />
-        <button onClick={search} disabled={loading}>{loading ? '...' : 'Search'}</button>
-      </div>
-
-      {currentIndex !== -1 && queue[currentIndex] && (
-        <div style={{ background: '#333', padding: '15px', borderRadius: '12px', marginBottom: '20px', border: '1px solid #1db954' }}>
-          <p><strong>Playing:</strong> {queue[currentIndex].name}</p>
-          <div style={{ display: 'flex', gap: '10px', marginTop: '10px' }}>
-            <button onClick={() => playerRef.current?.pauseVideo()}>Pause</button>
-            <button onClick={() => playerRef.current?.playVideo()}>Play</button>
-            <button onClick={handleAutoNext}>Skip</button>
-            <button onClick={() => { setQueue([]); setCurrentIndex(-1); playerRef.current?.stopVideo(); }} style={{ background: '#ff4444', color: '#fff', border: 'none', borderRadius: '4px' }}>Clear</button>
-          </div>
-        </div>
-      )}
-
-      <ul style={{ listStyle: 'none', padding: 0 }}>
-        {results.map((song) => (
-          <li key={song.videoId} 
-              style={{ padding: '10px', borderBottom: '1px solid #333', display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <div onClick={() => instantPlay(song)} style={{ flex: 1, display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer' }}>
-              <img src={song.thumbnails?.[0]?.url} width="40" height="40" style={{ borderRadius: '4px' }} alt="" />
-              <div>
-                <div style={{ fontWeight: 'bold' }}>{song.name}</div>
-                <div style={{ fontSize: '0.8rem', color: '#aaa' }}>{song.artists?.[0]?.name}</div>
-              </div>
-            </div>
-            <button onClick={() => addToQueue(song)} style={{ padding: '5px 10px', background: '#1db954', color: '#fff', border: 'none', borderRadius: '4px' }}>+ Queue</button>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}"use client";
-import { useState, useEffect, useRef } from 'react';
-
-export default function MusicPlayer() {
-  const [query, setQuery] = useState("");
-  const [results, setResults] = useState([]);
-  const [queue, setQueue] = useState([]);
-  const [currentIndex, setCurrentIndex] = useState(-1);
-  const [loading, setLoading] = useState(false);
-  const playerRef = useRef(null);
-  const watchdogRef = useRef(null);
-
-  // 1. Function to (Re)Initialize the Player
-  const initPlayer = (videoId = '') => {
-    // If player exists, destroy it to clear memory leaks
-    if (playerRef.current && typeof playerRef.current.destroy === 'function') {
-      try { playerRef.current.destroy(); } catch (e) {}
-    }
-
-    playerRef.current = new window.YT.Player('hidden-player', {
-      height: '0',
-      width: '0',
-      videoId: videoId,
-      playerVars: { 'autoplay': 1, 'controls': 0, 'origin': window.location.origin },
-      events: {
-        'onReady': (event) => {
-          if (videoId) event.target.playVideo();
-        },
-        'onStateChange': (event) => {
-          // Clear watchdog if song actually starts playing
-          if (event.data === window.YT.PlayerState.PLAYING) {
-            clearTimeout(watchdogRef.current);
-          }
-          // Handle Auto-Next
-          if (event.data === window.YT.PlayerState.ENDED) {
-            handleAutoNext();
-          }
-        },
-        'onError': () => {
-          console.log("Player Error - Attempting Reset...");
-          handleFreezeReset();
-        }
-      }
-    });
-  };
-
+  // Keep the provider controls visible and keep player side effects outside state updates.
   useEffect(() => {
-    if (!window.YT) {
-      const tag = document.createElement('script');
-      tag.src = "https://www.youtube.com/iframe_api";
-      const firstScriptTag = document.getElementsByTagName('script')[0];
-      firstScriptTag.parentNode.insertBefore(tag, firstScriptTag);
+    if (!video) return;
+    const container = host.current;
+    let active = true;
+    let player;
+    const fail = () => { if (active) setFailed(true); };
+    const timeout = setTimeout(fail, 12000);
+    const start = () => {
+      if (!active || player) return;
+      const target = document.createElement("div");
+      container.replaceChildren(target);
+      try {
+        player = new window.YT.Player(target, {
+          width: "100%", height: "100%", videoId: video,
+          playerVars: { autoplay: 1, controls: 1, origin: window.location.origin },
+          events: {
+            onReady() {
+              clearTimeout(timeout);
+              if (active) setFailed(false);
+            },
+            onError: fail,
+            onStateChange(event) {
+              if (active && event.data === window.YT.PlayerState.ENDED && index + 1 < latestQueue.current.length) {
+                setFailed(false);
+                setIndex(index + 1);
+              }
+            }
+          }
+        });
+      } catch { fail(); }
+    };
+    let script;
+    let owned = false;
+    const previous = window.onYouTubeIframeAPIReady;
+    const ready = () => {
+      try { previous?.(); } finally { start(); }
+    };
+    if (window.YT?.Player) start();
+    else {
+      window.onYouTubeIframeAPIReady = ready;
+      script = document.querySelector('script[src="https://www.youtube.com/iframe_api"]');
+      if (!script) {
+        owned = true;
+        script = document.createElement("script");
+        script.src = "https://www.youtube.com/iframe_api";
+        document.head.appendChild(script);
+      }
+      script.addEventListener("error", fail);
     }
-    window.onYouTubeIframeAPIReady = () => initPlayer();
-  }, []);
+    return () => {
+      active = false;
+      clearTimeout(timeout);
+      if (window.onYouTubeIframeAPIReady === ready) window.onYouTubeIframeAPIReady = previous;
+      if (script) {
+        script.removeEventListener("error", fail);
+        if (owned && !window.YT?.Player) script.remove();
+      }
+      player?.destroy?.();
+      container.replaceChildren();
+    };
+  }, [video, index, attempt]);
 
-  // 2. The "Freeze Reset" Logic
-  const handleFreezeReset = (targetIndex, currentQueue) => {
-    console.warn("Freeze detected. Re-initializing player...");
-    const song = currentQueue[targetIndex];
-    initPlayer(song.videoId);
-  };
-
-  const search = async () => {
-    if (!query) return;
-    setLoading(true);
+  async function search(input) {
+    const text = input.trim();
+    if (!text) return;
+    pending.current?.abort();
+    const controller = new AbortController();
+    pending.current = controller;
+    const timer = setTimeout(() => controller.abort(), 15000);
+    setTerm(text);
+    setStatus("loading");
+    setResults([]);
     try {
-      const res = await fetch(`/api/stream?query=${encodeURIComponent(query)}`);
+      const res = await fetch("/api/stream?query=" + encodeURIComponent(text), { signal: controller.signal });
+      if (!res.ok) throw new Error();
       const data = await res.json();
-      setResults(Array.isArray(data) ? data : []);
-    } catch (err) {
-      console.error("Search failed", err);
+      if (!Array.isArray(data) || controller.signal.aborted) throw new Error();
+      setResults(data);
+      setStatus("ready");
+    } catch {
+      if (pending.current === controller) setStatus("error");
     } finally {
-      setLoading(false);
+      clearTimeout(timer);
     }
-  };
+  }
 
-  const playFromQueue = (index, currentQueue) => {
-    if (index >= 0 && index < currentQueue.length) {
-      const song = currentQueue[index];
-      setCurrentIndex(index);
-
-      // Start Watchdog: If song doesn't play in 3s, reset the player
-      clearTimeout(watchdogRef.current);
-      watchdogRef.current = setTimeout(() => {
-        handleFreezeReset(index, currentQueue);
-      }, 3000);
-
-      if (playerRef.current && playerRef.current.loadVideoById) {
-        playerRef.current.loadVideoById(song.videoId);
-        playerRef.current.playVideo();
-      } else {
-        initPlayer(song.videoId);
-      }
-    }
-  };
-
-  const handleAutoNext = () => {
-    setQueue((prevQueue) => {
-      setCurrentIndex((prevIndex) => {
-        const nextIndex = prevIndex + 1;
-        if (nextIndex < prevQueue.length) {
-          playFromQueue(nextIndex, prevQueue);
-          return nextIndex;
-        }
-        return prevIndex;
-      });
-      return prevQueue;
-    });
-  };
-
-  const instantPlay = (song) => {
-    const newQueue = [song];
-    setQueue(newQueue);
-    playFromQueue(0, newQueue);
-  };
-
-  const addToQueue = (song) => {
-    setQueue((prev) => {
-      const newQueue = [...prev, song];
-      if (currentIndex === -1) {
-        playFromQueue(0, newQueue);
-      }
-      return newQueue;
-    });
-  };
+  function select(next) {
+    setFailed(false);
+    if (next === index) setAttempt(n => n + 1);
+    setIndex(next);
+  }
 
   return (
-    <div style={{ padding: '2rem', maxWidth: '600px', margin: 'auto', background: '#111', color: '#fff', minHeight: '100vh' }}>
-      <h1>🎵 Stable Stream</h1>
-      {/* Container must stay visible for initPlayer to find it, but 0px size */}
-      <div id="hidden-player" style={{ position: 'absolute', top: '-1000px' }}></div>
-
-      <div style={{ display: 'flex', gap: '10px', marginBottom: '20px' }}>
-        <input 
-          value={query} 
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && search()}
-          placeholder="Search..."
-          style={{ flex: 1, padding: '10px', borderRadius: '8px', color: '#000' }}
-        />
-        <button onClick={search} disabled={loading}>{loading ? '...' : 'Search'}</button>
-      </div>
-
-      {currentIndex !== -1 && queue[currentIndex] && (
-        <div style={{ background: '#333', padding: '15px', borderRadius: '12px', marginBottom: '20px', border: '1px solid #1db954' }}>
-          <p><strong>Playing:</strong> {queue[currentIndex].name}</p>
-          <div style={{ display: 'flex', gap: '10px', marginTop: '10px' }}>
-            <button onClick={() => playerRef.current?.pauseVideo()}>Pause</button>
-            <button onClick={() => playerRef.current?.playVideo()}>Play</button>
-            <button onClick={handleAutoNext}>Skip</button>
-            <button onClick={() => { setQueue([]); setCurrentIndex(-1); playerRef.current?.stopVideo(); }} style={{ background: '#ff4444', color: '#fff', border: 'none', borderRadius: '4px' }}>Clear</button>
+    <main className={styles.app}>
+      <header><span className={styles.mark} aria-hidden="true" />Stable Stream</header>
+      <form role="search" onSubmit={e => { e.preventDefault(); search(query); }}>
+        <input type="search" value={query} maxLength={200} aria-label="Search songs and artists"
+          placeholder="Search songs and artists" onChange={e => setQuery(e.target.value)} />
+        <button disabled={!query.trim()}>Search</button>
+      </form>
+      <div className={styles.columns}>
+        <section>
+          <h1>{term ? "Results for “" + term + "”" : "Find a song"}</h1>
+          <div role="status">
+            {status === "idle" && <p>Search by title or artist to start your queue.</p>}
+            {status === "loading" && <p>Searching…</p>}
+            {status === "ready" && !results.length && <p>No matches. Try another title or artist.</p>}
+            {status === "error" && <p>Search is unavailable. <button onClick={() => search(term)}>Try again</button></p>}
           </div>
-        </div>
-      )}
-
-      <ul style={{ listStyle: 'none', padding: 0 }}>
-        {results.map((song) => (
-          <li key={song.videoId} 
-              style={{ padding: '10px', borderBottom: '1px solid #333', display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <div onClick={() => instantPlay(song)} style={{ flex: 1, display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer' }}>
-              <img src={song.thumbnails?.[0]?.url} width="40" height="40" style={{ borderRadius: '4px' }} alt="" />
-              <div>
-                <div style={{ fontWeight: 'bold' }}>{song.name}</div>
-                <div style={{ fontSize: '0.8rem', color: '#aaa' }}>{song.artists?.[0]?.name}</div>
-              </div>
+          <ul>{results.map((song, i) => (
+            <li key={song.videoId + "-" + i}>
+              <button className={styles.song} aria-label={"Play " + song.name + " by " + artist(song)}
+                onClick={() => { setQueue([song]); select(0); }}>
+                {song.thumbnails?.[0]?.url && <img src={song.thumbnails[0].url} alt="" width="50" height="50" />}
+                <span><b>{song.name}</b><small>{artist(song)}</small></span>
+              </button>
+              <small>{time(song.duration)}</small>
+              <button aria-label={"Add " + song.name + " to queue"} onClick={() => {
+                setQueue(existing => [...existing, song]);
+                if (!current) select(0);
+              }}>+ Queue</button>
+            </li>
+          ))}</ul>
+        </section>
+        <aside>
+          <h2>Queue <span aria-live="polite">{queue.length}</span></h2>
+          {!current ? <p>Queued tracks will appear here.</p> : <>
+            <p className={styles.current} aria-live="polite">{current.name} · {artist(current)}</p>
+            <div className={styles.player} ref={host} />
+            {failed && <p role="alert">This track could not play. <button onClick={() => select(index)}>Retry</button></p>}
+            <div className={styles.controls}>
+              <button disabled={index < 1} onClick={() => select(index - 1)}>Previous</button>
+              <button disabled={index + 1 >= queue.length} onClick={() => select(index + 1)}>Next</button>
+              <button onClick={() => { setQueue([]); select(-1); }}>Clear</button>
             </div>
-            <button onClick={() => addToQueue(song)} style={{ padding: '5px 10px', background: '#1db954', color: '#fff', border: 'none', borderRadius: '4px' }}>+ Queue</button>
-          </li>
-        ))}
-      </ul>
-    </div>
+            <ol>{queue.map((song, i) => (
+              <li key={song.videoId + "-" + i}>
+                <button className={styles.song} aria-current={i === index ? "true" : undefined}
+                  onClick={() => select(i)}>{i + 1}<span><b>{song.name}</b><small>{artist(song)}</small></span></button>
+              </li>
+            ))}</ol>
+          </>}
+        </aside>
+      </div>
+    </main>
   );
 }
